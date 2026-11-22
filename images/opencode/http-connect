@@ -1,0 +1,49 @@
+#!/usr/bin/python3 -I
+"""ProxyCommand for ssh through an HTTP proxy (CONNECT): http-connect <proxy host:port> <host> <port>.
+
+The sandbox reaches the internet only through the egress proxy; git over ssh uses this to
+tunnel to allowlisted hosts.
+"""
+import os
+import select
+import socket
+import sys
+
+
+def main() -> int:
+    proxy, host, port = sys.argv[1], sys.argv[2], sys.argv[3]
+    phost, _, pport = proxy.rpartition(":")
+    s = socket.create_connection((phost, int(pport)), timeout=30)
+    s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        chunk = s.recv(4096)
+        if not chunk:
+            sys.stderr.write("proxy closed the connection\n")
+            return 1
+        head += chunk
+    status = head.split(b"\r\n", 1)[0]
+    if b" 200" not in status:
+        sys.stderr.write(f"proxy refused: {status.decode(errors='replace')}\n")
+        return 1
+    rest = head.split(b"\r\n\r\n", 1)[1]
+    if rest:
+        os.write(1, rest)
+    s.settimeout(None)
+    while True:
+        r, _, _ = select.select([0, s], [], [])
+        if 0 in r:
+            data = os.read(0, 65536)
+            if not data:
+                s.shutdown(socket.SHUT_WR)
+            else:
+                s.sendall(data)
+        if s in r:
+            data = s.recv(65536)
+            if not data:
+                return 0
+            os.write(1, data)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

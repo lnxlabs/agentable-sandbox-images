@@ -71,7 +71,7 @@ LABEL org.opencontainers.image.title="sandbox-opencode" \
 # curl is provided by the preinstalled curl-minimal package.
 RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
       git bash ca-certificates jq tar gzip findutils procps-ng which \
-      python3 shadow-utils \
+      python3 shadow-utils openssh-clients \
  && microdnf clean all \
  && rm -rf /var/cache/yum /var/lib/dnf/history*
 
@@ -114,4 +114,5 @@ USER 1000:0
 WORKDIR /workspace
 EXPOSE 4096
 
+COPY --chmod=0755 http-connect /usr/local/bin/http-connect
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
