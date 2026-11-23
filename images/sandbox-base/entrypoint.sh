@@ -1,5 +1,5 @@
 #!/bin/bash
-# Entrypoint for the OpenCode sandbox image.
+# Entrypoint for the agentable sandbox images.
 #
 # Without arguments it starts the OpenCode HTTP server in $OPENCODE_WORKDIR:
 #   opencode serve --hostname $OPENCODE_HOSTNAME --port $OPENCODE_PORT
@@ -20,6 +20,21 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}" \
          "${XDG_DATA_HOME:-$HOME/.local/share}" \
          "${XDG_STATE_HOME:-$HOME/.local/state}" \
          "${XDG_CACHE_HOME:-$HOME/.cache}"
+
+# corepack: the pnpm version prepared at build time lives in the read-only
+# /opt/corepack. Use a writable COREPACK_HOME on the workspace volume that
+# links to it, so pinned "packageManager" versions can be downloaded.
+if [ "${COREPACK_HOME:-}" = /opt/corepack ] && [ -w /workspace ]; then
+  ch=/workspace/.cache/corepack
+  mkdir -p "${ch}/v1"
+  for d in /opt/corepack/v1/*/*; do
+    pm="${d%/*}"; pm="${pm##*/}"
+    mkdir -p "${ch}/v1/${pm}"
+    [ -e "${ch}/v1/${pm}/${d##*/}" ] || ln -s "${d}" "${ch}/v1/${pm}/${d##*/}"
+  done
+  [ -e "${ch}/lastKnownGood.json" ] || cp /opt/corepack/lastKnownGood.json "${ch}/"
+  export COREPACK_HOME="${ch}"
+fi
 
 cd "${OPENCODE_WORKDIR}"
 

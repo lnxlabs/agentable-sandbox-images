@@ -1,0 +1,230 @@
+# Sandbox base image: OpenCode server plus a general toolchain, one coding
+# session per pod. Variants (e.g. images/sandbox-go) build FROM this image.
+#
+# Targets:
+#   opencode  minimal OpenCode runtime (former images/opencode,
+#             registry.../sandbox-opencode)
+#   base      default: opencode + toolchain (registry.../sandbox-base)
+#
+# Build one arch (from repo root), see README.md for the push procedure:
+#   docker buildx build --platform linux/arm64 --load \
+#     -f images/sandbox-base/Containerfile -t sandbox-base:dev images/sandbox-base
+#
+# The image contains no model keys, no Git credentials and no proxy
+# settings. Provider configuration, tickets and HTTP(S)_PROXY are injected by
+# the pod at runtime.
+
+# Multi-arch manifest list digest of ubi9/ubi-minimal (amd64, arm64, ...).
+ARG UBI_MINIMAL=registry.access.redhat.com/ubi9/ubi-minimal@sha256:08d4c70f1baf6537a0728656cf7942d561e74a35916509d205b6519861266352
+
+# ---------------------------------------------------------------------------
+# fetch: download pinned release artifacts for the target arch, verify sha256
+# ---------------------------------------------------------------------------
+FROM ${UBI_MINIMAL} AS fetch
+
+ARG TARGETARCH
+
+ARG OPENCODE_VERSION=1.19.6
+# amd64 uses the "baseline" build: runs on any x86-64 CPU (no AVX2 needed).
+ARG OPENCODE_SHA256_AMD64=8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3
+ARG OPENCODE_SHA256_ARM64=5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac
+
+ARG RIPGREP_VERSION=15.1.0
+# amd64: x86_64-unknown-linux-musl, arm64: aarch64-unknown-linux-gnu
+ARG RIPGREP_SHA256_AMD64=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+ARG RIPGREP_SHA256_ARM64=2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e
+
+ARG GH_VERSION=2.105.0
+ARG GH_SHA256_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+ARG GH_SHA256_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+
+ARG FD_VERSION=10.5.2
+ARG FD_SHA256_AMD64=7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694
+ARG FD_SHA256_ARM64=63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a
+
+ARG YQ_VERSION=4.54.3
+ARG YQ_SHA256_AMD64=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+ARG YQ_SHA256_ARM64=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+
+ARG UV_VERSION=0.13.9
+ARG UV_SHA256_AMD64=58ccf5f1792b8a5a88d01bc910ea131a8b3db4a319a17ad5fad75e0845a3e271
+ARG UV_SHA256_ARM64=37fbb7c5bc66cf99c12aa881949d216181e201dec449772c4329e56487d61179
+
+ARG MISE_VERSION=2026.11.12
+ARG MISE_SHA256_AMD64=0c4c697240b178ac8bf4f5e25824fc25d04a47a700f79721cfd1b1fd83c1c905
+ARG MISE_SHA256_ARM64=aab2e24388543a9bd7d804585d0f129708afe68a3c6bc1020c0c90d3214c6eac
+
+ARG NODE_VERSION=22.23.5
+ARG NODE_SHA256_AMD64=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+ARG NODE_SHA256_ARM64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09
+
+RUN microdnf install -y --nodocs tar gzip xz \
+ && microdnf clean all
+
+# fetch <url> <sha256> <file>: download and verify, fail on mismatch.
+RUN printf '%s\n' '#!/bin/sh' 'set -eu' \
+      'curl -fsSL --retry 3 -o "$3" "$1"' \
+      'echo "$2  $3" | sha256sum -c -' > /usr/local/bin/fetch \
+ && chmod 0755 /usr/local/bin/fetch
+
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      amd64) a=AMD64; oc=linux-x64-baseline; rust=x86_64-unknown-linux; rglibc=musl; go=amd64; node=x64 ;; \
+      arm64) a=ARM64; oc=linux-arm64; rust=aarch64-unknown-linux; rglibc=gnu; go=arm64; node=arm64 ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    sha() { eval "echo \${$1_SHA256_${a}}"; }; \
+    mkdir -p /out/bin /out/node /tmp/x; cd /tmp/x; \
+    fetch "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-${oc}.tar.gz" "$(sha OPENCODE)" opencode.tgz; \
+    tar -xzf opencode.tgz -C /out/bin opencode; \
+    rg="ripgrep-${RIPGREP_VERSION}-${rust}-${rglibc}"; \
+    fetch "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${rg}.tar.gz" "$(sha RIPGREP)" rg.tgz; \
+    tar -xzf rg.tgz; cp "${rg}/rg" /out/bin/; \
+    fetch "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${go}.tar.gz" "$(sha GH)" gh.tgz; \
+    tar -xzf gh.tgz; cp "gh_${GH_VERSION}_linux_${go}/bin/gh" /out/bin/; \
+    fd="fd-v${FD_VERSION}-${rust}-musl"; \
+    fetch "https://github.com/sharkdp/fd/releases/download/v${FD_VERSION}/${fd}.tar.gz" "$(sha FD)" fd.tgz; \
+    tar -xzf fd.tgz; cp "${fd}/fd" /out/bin/; \
+    fetch "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${go}" "$(sha YQ)" /out/bin/yq; \
+    uv="uv-${rust}-musl"; \
+    fetch "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${uv}.tar.gz" "$(sha UV)" uv.tgz; \
+    tar -xzf uv.tgz; cp "${uv}/uv" "${uv}/uvx" /out/bin/; \
+    fetch "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}-musl" "$(sha MISE)" /out/bin/mise; \
+    fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" "$(sha NODE)" node.txz; \
+    tar -xJf node.txz -C /out/node --strip-components=1 --no-same-owner; \
+    rm -rf /out/node/include /out/node/share/doc /out/node/CHANGELOG.md /out/node/README.md /out/node/LICENSE; \
+    chmod 0755 /out/bin/*; \
+    cd /; rm -rf /tmp/x
+
+# ---------------------------------------------------------------------------
+# opencode: minimal OpenCode runtime (contract shared by all variants)
+# ---------------------------------------------------------------------------
+FROM ${UBI_MINIMAL} AS opencode
+
+ARG OPENCODE_VERSION=1.19.6
+
+LABEL org.opencontainers.image.title="sandbox-opencode" \
+      org.opencontainers.image.description="OpenCode server sandbox image for agentable coding sessions" \
+      org.opencontainers.image.source="https://github.com/slauger/agentable-sandbox-images" \
+      org.opencontainers.image.authors="Simon Lauger <simon@lauger.de>" \
+      de.lnxlabs.agentable.opencode.version="${OPENCODE_VERSION}"
+
+# curl is provided by the preinstalled curl-minimal package.
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
+      git bash ca-certificates jq tar gzip findutils procps-ng which \
+      python3 shadow-utils openssh-clients \
+ && microdnf clean all \
+ && rm -rf /var/cache/yum /var/cache/dnf /var/lib/dnf/history* /var/log/dnf*
+
+# The workspace may be cloned by an init container running as another uid;
+# allow git to operate on it. The sandbox has a single user.
+RUN useradd --uid 1000 --gid 0 --home-dir /home/opencode --create-home \
+      --shell /bin/bash opencode \
+ && mkdir -p /workspace /etc/opencode \
+ && chown 1000:0 /workspace /home/opencode \
+ && chmod 0775 /workspace /home/opencode \
+ && git config --system --add safe.directory '*'
+
+# ripgrep must be on PATH, otherwise OpenCode downloads it from GitHub at
+# runtime into $XDG_CACHE_HOME/opencode/bin.
+COPY --from=fetch /out/bin/opencode /out/bin/rg /usr/local/bin/
+COPY --chmod=0755 entrypoint.sh http-connect /usr/local/bin/
+
+# All mutable state lives below /home/opencode, /tmp and /workspace so the
+# root filesystem can be mounted read-only. Nothing needed at runtime is
+# stored under HOME in the image.
+#
+# Network lookups that would fail in an egress-restricted sandbox are
+# disabled: models.dev catalog fetch, LSP server downloads, self-update.
+ENV HOME=/home/opencode \
+    XDG_CONFIG_HOME=/home/opencode/.config \
+    XDG_DATA_HOME=/home/opencode/.local/share \
+    XDG_STATE_HOME=/home/opencode/.local/state \
+    XDG_CACHE_HOME=/home/opencode/.cache \
+    TMPDIR=/tmp \
+    OPENCODE_HOSTNAME=127.0.0.1 \
+    OPENCODE_PORT=4096 \
+    OPENCODE_WORKDIR=/workspace \
+    OPENCODE_DISABLE_AUTOUPDATE=true \
+    OPENCODE_DISABLE_MODELS_FETCH=true \
+    OPENCODE_DISABLE_LSP_DOWNLOAD=true
+
+USER 1000:0
+WORKDIR /workspace
+EXPOSE 4096
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+
+# ---------------------------------------------------------------------------
+# base: opencode + general toolchain
+# ---------------------------------------------------------------------------
+FROM opencode AS base
+
+ARG PNPM_VERSION=12.21.0
+# sha512 of pnpm-${PNPM_VERSION}.tgz (npm registry "integrity", hex encoded);
+# corepack verifies it.
+ARG PNPM_SHA512=66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0
+
+LABEL org.opencontainers.image.title="sandbox-base" \
+      org.opencontainers.image.description="agentable sandbox: OpenCode plus git, gh, C toolchain, Python 3.12, uv, Node.js 22, pnpm, mise"
+
+USER 0
+
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
+      make gcc gcc-c++ patch diffutils file less unzip zip xz bzip2 \
+      iproute python3.12 python3.12-pip \
+ && microdnf clean all \
+ && rm -rf /var/cache/yum /var/cache/dnf /var/lib/dnf/history* /var/log/dnf* \
+ && for b in python3 python pip3 pip; do \
+      t=python3.12; case "$b" in pip*) t=pip3.12 ;; esac; \
+      ln -s "/usr/bin/${t}" "/usr/local/bin/${b}"; \
+    done
+
+COPY --from=fetch /out/bin/gh /out/bin/fd /out/bin/yq /out/bin/uv /out/bin/uvx /out/bin/mise /usr/local/bin/
+COPY --from=fetch /out/node/ /usr/local/
+
+# pnpm through corepack, prepared at build time into a non-HOME location so
+# it works offline and with an empty HOME. /opt/corepack is read-only at
+# runtime; entrypoint.sh switches COREPACK_HOME to a writable directory on
+# the workspace volume (seeded with symlinks to /opt/corepack) so repos that
+# pin another version via "packageManager" work too.
+ENV COREPACK_HOME=/opt/corepack \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_ENABLE_AUTO_PIN=0 \
+    COREPACK_DEFAULT_TO_LATEST=0
+RUN corepack enable --install-directory /usr/local/bin pnpm \
+ && corepack prepare "pnpm@${PNPM_VERSION}+sha512.${PNPM_SHA512}" --activate \
+ && chmod -R a+rX /opt/corepack \
+ && HOME=/tmp/h pnpm --version \
+ && rm -rf /root/.npm /root/.cache /tmp/* /tmp/.[!.]*
+
+# Package manager caches and tool data go to the workspace volume (survives
+# pod restarts, same filesystem as the repo so pnpm can hard-link). Proxy
+# settings come from HTTP_PROXY/HTTPS_PROXY/NO_PROXY set by the pod.
+# NODE_USE_ENV_PROXY makes Node's built-in fetch honour them as well.
+#
+# mise shims come FIRST in PATH so a version pinned by the repo (mise.toml,
+# .mise.toml, .tool-versions) wins; outside such a project the shim falls
+# through to the preinstalled tool. See README.md (mise policy).
+ENV PATH=/workspace/.mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    MISE_DATA_DIR=/workspace/.mise \
+    MISE_CACHE_DIR=/workspace/.mise/cache \
+    MISE_CONFIG_DIR=/home/opencode/.config/mise \
+    MISE_STATE_DIR=/home/opencode/.local/state/mise \
+    MISE_TRUSTED_CONFIG_PATHS=/workspace \
+    MISE_YES=1 \
+    MISE_HIDE_UPDATE_WARNING=1 \
+    NODE_USE_ENV_PROXY=1 \
+    npm_config_cache=/workspace/.cache/npm \
+    npm_config_update_notifier=false \
+    npm_config_fund=false \
+    npm_config_audit=false \
+    pnpm_config_store_dir=/workspace/.cache/pnpm-store \
+    PNPM_HOME=/workspace/.local/pnpm \
+    PIP_CACHE_DIR=/workspace/.cache/pip \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    UV_CACHE_DIR=/workspace/.cache/uv \
+    UV_PYTHON_INSTALL_DIR=/workspace/.local/uv/python \
+    GH_NO_UPDATE_NOTIFIER=1 \
+    GH_PROMPT_DISABLED=1
+
+USER 1000:0
