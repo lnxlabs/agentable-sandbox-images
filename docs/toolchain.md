@@ -1,6 +1,6 @@
 # Sandbox toolchain: package managers, mise, egress hosts
 
-Applies to `sandbox-base:1.19.6-1` and its variants (`sandbox-go:1.19.6-1`).
+Applies to `sandbox-base:1.19.6-2` and its variants (`sandbox-go:1.19.6-2`); the egress tests were run with 1.19.6-1, which has the same package managers.
 "Tested" means run in the image as uid 1000 with a read-only root
 filesystem, tmpfs `/tmp` and `/home/opencode`, and a volume on
 `/workspace`.

@@ -58,6 +58,38 @@ ARG NODE_VERSION=22.23.5
 ARG NODE_SHA256_AMD64=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
 ARG NODE_SHA256_ARM64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09
 
+# Linters for CI files, shell and Containerfiles, and helm for charts. Cluster
+# clients (kubectl, oc) are left out on purpose: their version must match the
+# cluster, so a repository pins them in its mise config instead.
+ARG ACTIONLINT_VERSION=1.7.12
+ARG ACTIONLINT_SHA256_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+ARG ACTIONLINT_SHA256_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+
+ARG SHELLCHECK_VERSION=0.11.0
+ARG SHELLCHECK_SHA256_AMD64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+ARG SHELLCHECK_SHA256_ARM64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
+
+ARG HADOLINT_VERSION=2.15.1
+ARG HADOLINT_SHA256_AMD64=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
+ARG HADOLINT_SHA256_ARM64=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d
+
+ARG HELM_VERSION=4.3.2
+ARG HELM_SHA256_AMD64=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+ARG HELM_SHA256_ARM64=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
+
+ARG SHFMT_VERSION=3.14.1
+ARG SHFMT_SHA256_AMD64=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
+ARG SHFMT_SHA256_ARM64=5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489
+
+# CLIs of the other forges: glab (GitLab), tea (Gitea and Forgejo).
+ARG GLAB_VERSION=1.130.0
+ARG GLAB_SHA256_AMD64=ce06313b2075af25180cd195ab3496d42bc5857c85a1c12ba996838dfe9d822c
+ARG GLAB_SHA256_ARM64=062d53acb0f2cbcc79a014600df1aa0fb440bb3a08a5d4900d3b49b553b22767
+
+ARG TEA_VERSION=0.16.0
+ARG TEA_SHA256_AMD64=9c142c8a0b31485eea2387031c1c404f12b7141075eb4ffbd7ced49441590636
+ARG TEA_SHA256_ARM64=0e14a036322eeb1fc55e266acafeb8490e523ed99f9232034ae74861e2339879
+
 RUN microdnf install -y --nodocs tar gzip xz \
  && microdnf clean all
 
@@ -69,8 +101,8 @@ RUN printf '%s\n' '#!/bin/sh' 'set -eu' \
 
 RUN set -eu; \
     case "${TARGETARCH}" in \
-      amd64) a=AMD64; oc=linux-x64-baseline; rust=x86_64-unknown-linux; rglibc=musl; go=amd64; node=x64 ;; \
-      arm64) a=ARM64; oc=linux-arm64; rust=aarch64-unknown-linux; rglibc=gnu; go=arm64; node=arm64 ;; \
+      amd64) a=AMD64; oc=linux-x64-baseline; rust=x86_64-unknown-linux; rglibc=musl; go=amd64; node=x64; sc=x86_64; hl=x86_64 ;; \
+      arm64) a=ARM64; oc=linux-arm64; rust=aarch64-unknown-linux; rglibc=gnu; go=arm64; node=arm64; sc=aarch64; hl=arm64 ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     sha() { eval "echo \${$1_SHA256_${a}}"; }; \
@@ -92,6 +124,17 @@ RUN set -eu; \
     fetch "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}-musl" "$(sha MISE)" /out/bin/mise; \
     fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" "$(sha NODE)" node.txz; \
     tar -xJf node.txz -C /out/node --strip-components=1 --no-same-owner; \
+    fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${go}.tar.gz" "$(sha ACTIONLINT)" actionlint.tgz; \
+    tar -xzf actionlint.tgz -C /out/bin actionlint; \
+    fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${sc}.tar.xz" "$(sha SHELLCHECK)" shellcheck.txz; \
+    tar -xJf shellcheck.txz; cp "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /out/bin/; \
+    fetch "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${hl}" "$(sha HADOLINT)" /out/bin/hadolint; \
+    fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${go}.tar.gz" "$(sha HELM)" helm.tgz; \
+    tar -xzf helm.tgz; cp "linux-${go}/helm" /out/bin/; \
+    fetch "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${go}" "$(sha SHFMT)" /out/bin/shfmt; \
+    fetch "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${go}.tar.gz" "$(sha GLAB)" glab.tgz; \
+    tar -xzf glab.tgz bin/glab; cp bin/glab /out/bin/; \
+    fetch "https://dl.gitea.com/tea/${TEA_VERSION}/tea-${TEA_VERSION}-linux-${go}" "$(sha TEA)" /out/bin/tea; \
     rm -rf /out/node/include /out/node/share/doc /out/node/CHANGELOG.md /out/node/README.md /out/node/LICENSE; \
     chmod 0755 /out/bin/*; \
     cd /; rm -rf /tmp/x
@@ -165,13 +208,13 @@ ARG PNPM_VERSION=12.21.0
 ARG PNPM_SHA512=66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0
 
 LABEL org.opencontainers.image.title="sandbox-base" \
-      org.opencontainers.image.description="agentable sandbox: OpenCode plus git, gh, C toolchain, Python 3.12, uv, Node.js 22, pnpm, mise"
+      org.opencontainers.image.description="agentable sandbox: OpenCode plus git, gh, C toolchain, Python 3.12, uv, Node.js 22, pnpm, mise, actionlint, shellcheck, shfmt, hadolint, helm, glab, tea"
 
 USER 0
 
 RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
       make gcc gcc-c++ patch diffutils file less unzip zip xz bzip2 \
-      iproute python3.12 python3.12-pip \
+      iproute dos2unix python3.12 python3.12-pip \
  && microdnf clean all \
  && rm -rf /var/cache/yum /var/cache/dnf /var/lib/dnf/history* /var/log/dnf* \
  && for b in python3 python pip3 pip; do \
@@ -179,7 +222,9 @@ RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
       ln -s "/usr/bin/${t}" "/usr/local/bin/${b}"; \
     done
 
-COPY --from=fetch /out/bin/gh /out/bin/fd /out/bin/yq /out/bin/uv /out/bin/uvx /out/bin/mise /usr/local/bin/
+COPY --from=fetch /out/bin/gh /out/bin/fd /out/bin/yq /out/bin/uv /out/bin/uvx /out/bin/mise \
+     /out/bin/actionlint /out/bin/shellcheck /out/bin/hadolint /out/bin/helm /out/bin/shfmt \
+     /out/bin/glab /out/bin/tea /usr/local/bin/
 COPY --from=fetch /out/node/ /usr/local/
 
 # pnpm through corepack, prepared at build time into a non-HOME location so
@@ -224,6 +269,10 @@ ENV PATH=/workspace/.mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     UV_CACHE_DIR=/workspace/.cache/uv \
     UV_PYTHON_INSTALL_DIR=/workspace/.local/uv/python \
+    HELM_CACHE_HOME=/workspace/.cache/helm \
+    HELM_CONFIG_HOME=/home/opencode/.config/helm \
+    HELM_DATA_HOME=/workspace/.local/helm \
+    GLAB_CHECK_UPDATE=false \
     GH_NO_UPDATE_NOTIFIER=1 \
     GH_PROMPT_DISABLED=1
 

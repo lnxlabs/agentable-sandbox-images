@@ -5,7 +5,7 @@
 #     -f images/sandbox-go/Containerfile -t sandbox-go:dev images/sandbox-go
 
 # sandbox-base:1.19.6-1 manifest list (amd64, arm64).
-ARG BASE=registry.apps.lnxlabs.de/agentable/sandbox-base@sha256:24df5848b1a3429a48e035ed855e7767f2f211c2cc5fe6400cf0273a9c7a5298
+ARG BASE=registry.apps.lnxlabs.de/agentable/sandbox-base@sha256:58d67be66d7ab068db921d49f4e2bf985865263aa0e6627d9f91bb0ecf96ef5c
 ARG UBI_MINIMAL=registry.access.redhat.com/ubi9/ubi-minimal@sha256:08d4c70f1baf6537a0728656cf7942d561e74a35916509d205b6519861266352
 
 ARG GO_VERSION=1.27.4
@@ -57,16 +57,18 @@ FROM --platform=${BUILDPLATFORM} ${UBI_MINIMAL} AS gopls
 ARG TARGETARCH
 ARG BUILDARCH
 ARG GOPLS_VERSION=v0.24.0
+# Needs vuln.go.dev at runtime (egress allowlist).
+ARG GOVULNCHECK_VERSION=v1.10.0
 
 COPY --from=fetch /out/ /opt/
 RUN set -eu; \
     export PATH="/opt/${BUILDARCH}/go/bin:${PATH}" GOPATH=/tmp/gopath GOCACHE=/tmp/gocache \
            GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" GOFLAGS=-trimpath; \
     go install -ldflags="-s -w" "golang.org/x/tools/gopls@${GOPLS_VERSION}"; \
+    go install -ldflags="-s -w" "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
     mkdir -p /out; \
-    if [ -x "/tmp/gopath/bin/linux_${TARGETARCH}/gopls" ]; then \
-      cp "/tmp/gopath/bin/linux_${TARGETARCH}/gopls" /out/; \
-    else cp /tmp/gopath/bin/gopls /out/; fi
+    d=/tmp/gopath/bin; [ -d "$d/linux_${TARGETARCH}" ] && d="$d/linux_${TARGETARCH}"; \
+    cp "$d/gopls" "$d/govulncheck" /out/
 
 # ---------------------------------------------------------------------------
 # runtime
@@ -77,12 +79,12 @@ ARG TARGETARCH
 ARG GO_VERSION
 
 LABEL org.opencontainers.image.title="sandbox-go" \
-      org.opencontainers.image.description="agentable sandbox: sandbox-base plus Go, golangci-lint, gopls" \
+      org.opencontainers.image.description="agentable sandbox: sandbox-base plus Go, golangci-lint, gopls, govulncheck" \
       de.lnxlabs.agentable.go.version="${GO_VERSION}"
 
 COPY --from=fetch /out/${TARGETARCH}/go /usr/local/go
 COPY --from=fetch /out/${TARGETARCH}/golangci-lint /usr/local/bin/golangci-lint
-COPY --from=gopls /out/gopls /usr/local/bin/gopls
+COPY --from=gopls /out/gopls /out/govulncheck /usr/local/bin/
 
 # Go state on the workspace volume. GOTOOLCHAIN stays "auto": a go.mod that
 # requires a newer Go downloads that toolchain via GOPROXY into GOMODCACHE.
