@@ -94,6 +94,8 @@ RUN microdnf install -y --nodocs tar gzip xz \
  && microdnf clean all
 
 # fetch <url> <sha256> <file>: download and verify, fail on mismatch.
+# The single quotes are intended: $1..$3 belong to the generated script.
+# hadolint ignore=SC2016
 RUN printf '%s\n' '#!/bin/sh' 'set -eu' \
       'curl -fsSL --retry 3 -o "$3" "$1"' \
       'echo "$2  $3" | sha256sum -c -' > /usr/local/bin/fetch \
