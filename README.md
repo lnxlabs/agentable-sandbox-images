@@ -14,8 +14,8 @@ lists (`linux/amd64`, `linux/arm64`).
 
 | Image | Source | Tag | Manifest list digest |
 | --- | --- | --- | --- |
-| `sandbox-base` | [`images/sandbox-base`](images/sandbox-base) (target `base`) | `1.19.6-1` | `sha256:24df5848b1a3429a48e035ed855e7767f2f211c2cc5fe6400cf0273a9c7a5298` |
-| `sandbox-go` | [`images/sandbox-go`](images/sandbox-go) | `1.19.6-1` | `sha256:821b237075982fdff62ef3cdf26eb4760d76245490ecd17f5b7b5b522424bb47` |
+| `sandbox-base` | [`images/sandbox-base`](images/sandbox-base) (target `base`) | `1.19.6-2` | `sha256:58d67be66d7ab068db921d49f4e2bf985865263aa0e6627d9f91bb0ecf96ef5c` |
+| `sandbox-go` | [`images/sandbox-go`](images/sandbox-go) | `1.19.6-2` | `sha256:2b10a5dc9a88099ece07c6984de55ebe05bdcc178b3bb79cd36b05cd32cc5042` |
 | `sandbox-opencode` | [`images/sandbox-base`](images/sandbox-base) (target `opencode`) | `1.19.6-1`, `1.19.6-2` (older builds) | minimal OpenCode-only image |
 
 Sizes (compressed / unpacked, arm64; amd64 is within 2%):
@@ -41,11 +41,21 @@ Sizes (compressed / unpacked, arm64; amd64 is within 2%):
 | yq (mikefarah) | 4.54.3 | GitHub release, sha256 |
 | uv / uvx | 0.13.9 | GitHub release (musl), sha256 |
 | mise | 2026.11.12 | GitHub release (musl), sha256 |
+| glab | 1.130.0 | GitLab release, sha256 |
+| tea | 0.16.0 | dl.gitea.com, sha256 (Gitea and Forgejo) |
+| actionlint | 1.7.12 | GitHub release, sha256 |
+| shellcheck | 0.11.0 | GitHub release, sha256 |
+| shfmt | 3.14.1 | GitHub release, sha256 |
+| hadolint | 2.15.1 | GitHub release, sha256 |
+| helm | 4.3.2 | get.helm.sh, sha256 |
 | Node.js | 22.23.5 (LTS) | nodejs.org tarball, sha256; npm 10.9.9, corepack 0.36.0 |
 | pnpm | 12.21.0 | `corepack prepare pnpm@12.21.0+sha512.<hash>` into `/opt/corepack` |
 | Python | 3.12.16 + pip 23.2.1, venv | UBI `python3.12`, `python3.12-pip`; `python3`, `python`, `pip3`, `pip` in `/usr/local/bin` point to 3.12 |
 | C toolchain | gcc/g++ 11.5, make 4.3 | UBI |
-| misc | patch, diffutils, file, less, unzip, zip, xz, bzip2, iproute | UBI |
+| misc | patch, diffutils, file, less, unzip, zip, xz, bzip2, iproute, dos2unix | UBI |
+
+Cluster clients (kubectl, oc) are not in the image: their version has to
+match the cluster, so a repository pins them in its `mise.toml`.
 
 ### sandbox-go = sandbox-base (by digest) plus
 
@@ -54,6 +64,7 @@ Sizes (compressed / unpacked, arm64; amd64 is within 2%):
 | Go | 1.27.4 | go.dev tarball, sha256, in `/usr/local/go` |
 | golangci-lint | 2.15.0 | GitHub release, sha256 |
 | gopls | v0.24.0 (28 MB) | `go install` at build time, verified via go.sum / sum.golang.org |
+| govulncheck | v1.10.0 | `go install` at build time; needs `vuln.go.dev` at runtime |
 
 UBI RPMs are not pinned individually; the base image digest is pinned and
 the pushed image digest is the reproducible artifact. Downloaded artifacts
@@ -151,9 +162,9 @@ build() { # build <name> <dir> <tag> [extra buildx args]
   done
   docker buildx imagetools create -t $REG/$name:$tag $REG/$name:$tag-amd64 $REG/$name:$tag-arm64
 }
-build sandbox-base images/sandbox-base 1.19.6-1
+build sandbox-base images/sandbox-base 1.19.6-2
 # put the new sandbox-base manifest list digest into ARG BASE of each variant
-build sandbox-go images/sandbox-go 1.19.6-1
+build sandbox-go images/sandbox-go 1.19.6-2
 # minimal OpenCode-only image:
 build sandbox-opencode images/sandbox-base 1.19.6-3 --target opencode
 ```
