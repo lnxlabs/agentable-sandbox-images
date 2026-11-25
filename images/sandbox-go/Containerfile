@@ -30,6 +30,8 @@ ARG GOLANGCI_LINT_SHA256_ARM64=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c
 RUN microdnf install -y --nodocs tar gzip \
  && microdnf clean all
 
+# lintsha is set through eval; sha256sum is the last command of each pipe.
+# hadolint ignore=DL4006,SC2154
 RUN set -eu; \
     get() { \
       a=$(echo "$1" | tr a-z A-Z); \

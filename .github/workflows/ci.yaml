@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hadolint:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [sandbox-base, sandbox-go]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run hadolint
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: images/${{ matrix.image }}/Containerfile
+
+  # Builds both images for linux/amd64 without pushing. sandbox-go normally builds FROM the
+  # sandbox-base digest in registry.apps.lnxlabs.de, which needs credentials; here it builds
+  # FROM the sandbox-base image of this run instead (BASE build arg). The default docker
+  # builder is used on purpose: it resolves BASE from the local image store.
+  build:
+    needs: hadolint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build sandbox-base (target base)
+        run: |
+          docker build --platform linux/amd64 --target base \
+            -f images/sandbox-base/Containerfile -t sandbox-base:ci images/sandbox-base
+
+      - name: Build sandbox-go on top of it
+        run: |
+          docker build --platform linux/amd64 --build-arg BASE=sandbox-base:ci \
+            -f images/sandbox-go/Containerfile -t sandbox-go:ci images/sandbox-go
+
+      - name: Smoke test
+        run: |
+          # The pod mounts writable volumes below HOME; tmpfs stands in for them here.
+          docker run --rm --tmpfs /home/opencode/.cache:mode=1777 --tmpfs /home/opencode/.local:mode=1777 \
+            --entrypoint opencode sandbox-base:ci --version
+          docker run --rm --entrypoint go sandbox-go:ci version
+          docker run --rm --entrypoint golangci-lint sandbox-go:ci version
+          docker images 'sandbox-*'
