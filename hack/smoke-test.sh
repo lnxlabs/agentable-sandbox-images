@@ -58,7 +58,7 @@ docker run --rm "${sandbox[@]}" "${image}" bash -c "${script}"
 server=$(docker run -d "${sandbox[@]}" "${image}")
 healthy=""
 for _ in $(seq 1 30); do
-  if health=$(docker exec "${server}" curl -fsS http://127.0.0.1:4096/global/health 2>/dev/null); then
+  if health=$(docker exec "${server}" curl -fsS --max-time 5 http://127.0.0.1:4096/global/health 2>/dev/null); then
     echo "+ GET /global/health: ${health}"
     case "${health}" in *'"healthy":true'*) healthy=1 ;; esac
     break
