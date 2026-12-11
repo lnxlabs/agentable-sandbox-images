@@ -118,7 +118,7 @@ hack/smoke-test.sh sandbox-base:dev base
 | Shell scripts | `shellcheck hack/*.sh images/sandbox/entrypoint.sh images/sandbox/fetch` |
 | Suspicious Unicode | `hack/unicode-lint.sh` |
 
-CI runs the same checks and builds and tests all three images for both architectures on every pull request, without pushing anything. Every image is also scanned with grype; a critical vulnerability that has a fix fails the build.
+CI runs the same checks and builds and tests all three images for both architectures on every pull request, without pushing anything. Every image is also scanned with grype and the findings are in the job log. In the Release workflow a critical vulnerability that has a fix stops the release.
 
 ## Releases
 

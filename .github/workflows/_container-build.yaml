@@ -165,14 +165,15 @@ jobs:
         if: inputs.smoke_test != ''
         run: hack/smoke-test.sh "${{ inputs.image_name }}:smoke-test" "${{ inputs.smoke_test }}"
 
-      # Fails on critical vulnerabilities that have a fix: those are solved by a rebuild or a
-      # version bump. Everything else is in the table of the job log.
+      # The table of findings is in the job log. A build that publishes fails on critical
+      # vulnerabilities that have a fix; builds that push nothing only report them, so a
+      # finding in a bundled upstream binary does not block the update that would fix it.
       - name: Scan for vulnerabilities
         if: inputs.smoke_test != ''
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ inputs.image_name }}:smoke-test
-          fail-build: true
+          fail-build: ${{ inputs.push }}
           severity-cutoff: critical
           only-fixed: true
           output-format: table
