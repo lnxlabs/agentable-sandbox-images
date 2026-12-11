@@ -1,15 +1,22 @@
 name: Release
 
-# Runs every Wednesday and by hand on main. semantic-release derives the version from the
-# Conventional Commits since the last tag, then the images are published with that version;
-# without a releasable commit nothing happens. Renovate merges its updates on Mondays, so
-# the weekly run publishes them. Signatures, SBOM attestations and build provenance are
-# only created once the repository is public.
+# Runs on every push to main, so a merged pull request is released without a manual step,
+# and by hand. semantic-release derives the version from the Conventional Commits since the
+# last tag, then the images are published with that version; without a releasable commit
+# nothing happens. Signatures, SBOM attestations and build provenance are only created
+# once the repository is public.
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 5 * * 3'
+  push:
+    branches:
+      - main
+
+# One release at a time. A run that waits is replaced by a newer one, which then
+# releases the commits of both.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: read

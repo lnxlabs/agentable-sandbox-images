@@ -122,7 +122,7 @@ CI runs the same checks and builds and tests all three images for both architect
 
 ## Releases
 
-Images are published by the Release workflow only. It runs every Wednesday and can be started by hand on `main`. semantic-release derives the version from the Conventional Commits since the last tag, and without a releasable commit nothing is published; the workflow then builds, tests, scans and pushes the three images for both architectures, signs them with cosign (keyless), attaches build provenance and SBOMs, and adds the image digests and the pinned versions to the release notes.
+Images are published by the Release workflow only. It runs on every push to `main`, so merging a pull request is all a release needs, and can also be started by hand. semantic-release derives the version from the Conventional Commits since the last tag, and without a releasable commit nothing is published; the workflow then builds, tests, scans and pushes the three images for both architectures, signs them with cosign (keyless), attaches build provenance and SBOMs, and adds the image digests and the pinned versions to the release notes.
 
 ## Updating dependencies
 
