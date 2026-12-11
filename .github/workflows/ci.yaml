@@ -2,12 +2,20 @@ name: CI
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'renovate.json'
   pull_request:
     branches: [main]
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
       - 'LICENSE'
+      - 'renovate.json'
 
 permissions:
   contents: read
@@ -17,47 +25,121 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  hadolint:
+  # Renovate bumps the versions in the Containerfile but not the checksums next to them. On
+  # its pull requests this job refreshes them and commits the result to the branch. A push
+  # made with GITHUB_TOKEN starts no pull_request run, so the job dispatches this workflow
+  # on the branch; the image jobs of the current run are skipped.
+  checksums:
+    if: >-
+      github.event_name == 'pull_request' && startsWith(github.head_ref, 'renovate/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [sandbox-base, sandbox-go]
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Run hadolint
-        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: images/${{ matrix.image }}/Containerfile
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
 
-  # Builds both images for linux/amd64 without pushing. sandbox-go normally builds FROM the
-  # sandbox-base digest in registry.apps.lnxlabs.de, which needs credentials; here it builds
-  # FROM the sandbox-base image of this run instead (BASE build arg). The default docker
-  # builder is used on purpose: it resolves BASE from the local image store.
-  build:
-    needs: hadolint
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build sandbox-base (target base)
+      - name: Update checksums
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: hack/update-checksums.sh --since "origin/${BASE_REF}"
+
+      - name: Commit and push
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
-          docker build --platform linux/amd64 --target base \
-            -f images/sandbox-base/Containerfile -t sandbox-base:ci images/sandbox-base
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --signoff --message "chore(deps): update checksums"
+          git push origin "HEAD:${HEAD_REF}"
+          gh workflow run ci.yaml --ref "${HEAD_REF}"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build sandbox-go on top of it
-        run: |
-          docker build --platform linux/amd64 --build-arg BASE=sandbox-base:ci \
-            -f images/sandbox-go/Containerfile -t sandbox-go:ci images/sandbox-go
+  unicode:
+    uses: ./.github/workflows/_unicode-lint.yaml
 
-      - name: Smoke test
-        run: |
-          # The pod mounts writable volumes below HOME; tmpfs stands in for them here.
-          docker run --rm --tmpfs /home/opencode/.cache:mode=1777 --tmpfs /home/opencode/.local:mode=1777 \
-            --entrypoint opencode sandbox-base:ci --version
-          docker run --rm --entrypoint go sandbox-go:ci version
-          docker run --rm --entrypoint golangci-lint sandbox-go:ci version
-          docker images 'sandbox-*'
+  hadolint:
+    uses: ./.github/workflows/_hadolint.yaml
+
+  shellcheck:
+    uses: ./.github/workflows/_shellcheck.yaml
+
+  # The images are built and tested on every push and pull request; nothing is pushed from
+  # CI. Images are published by the release workflow only. Each image is a target of the
+  # same Containerfile and builds on the previous one, so the jobs run in a row and share
+  # one build cache.
+  #
+  # The explicit conditions keep the jobs running when checksums is skipped (every run that
+  # is not a Renovate pull request) and skip them when it pushed new checksums.
+  sandbox-opencode:
+    needs: [checksums, unicode, hadolint, shellcheck]
+    if: ${{ !cancelled() && !failure() && needs.checksums.outputs.changed != 'true' }}
+    uses: ./.github/workflows/_container-build.yaml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      image_name: sandbox-opencode
+      dockerfile: images/sandbox/Containerfile
+      context: images/sandbox
+      target: opencode
+      cache_scope: sandbox
+      smoke_test: opencode
+      push: false
+      sign: false
+
+  sandbox-base:
+    needs: [checksums, sandbox-opencode]
+    if: ${{ !cancelled() && !failure() && needs.checksums.outputs.changed != 'true' }}
+    uses: ./.github/workflows/_container-build.yaml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      image_name: sandbox-base
+      dockerfile: images/sandbox/Containerfile
+      context: images/sandbox
+      target: base
+      cache_scope: sandbox
+      smoke_test: base
+      push: false
+      sign: false
+
+  sandbox-go:
+    needs: [checksums, sandbox-base]
+    if: ${{ !cancelled() && !failure() && needs.checksums.outputs.changed != 'true' }}
+    uses: ./.github/workflows/_container-build.yaml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      image_name: sandbox-go
+      dockerfile: images/sandbox/Containerfile
+      context: images/sandbox
+      target: go
+      cache_scope: sandbox
+      smoke_test: go
+      push: false
+      sign: false

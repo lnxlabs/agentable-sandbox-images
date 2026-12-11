@@ -1,59 +1,76 @@
-# Sandbox base image: OpenCode server plus a general toolchain, one coding
-# session per pod. Variants (e.g. images/sandbox-go) build FROM this image.
+# Sandbox images: OpenCode server plus toolchains, one coding session per pod.
+# Every image is a target of this file, each one built on the previous:
 #
-# Targets:
-#   opencode  minimal OpenCode runtime (former images/opencode,
-#             registry.../sandbox-opencode)
-#   base      default: opencode + toolchain (registry.../sandbox-base)
+#   opencode  minimal OpenCode runtime (sandbox-opencode)
+#   base      opencode + general toolchain (sandbox-base)
+#   go        base + Go toolchain (sandbox-go)
 #
-# Build one arch (from repo root), see README.md for the push procedure:
-#   docker buildx build --platform linux/arm64 --load \
-#     -f images/sandbox-base/Containerfile -t sandbox-base:dev images/sandbox-base
+# Build one image for the local arch (always pass --target, the default is
+# the last stage):
+#   docker buildx build --load --target base \
+#     -f images/sandbox/Containerfile -t sandbox-base:dev images/sandbox
 #
-# The image contains no model keys, no Git credentials and no proxy
+# The images contain no model keys, no Git credentials and no proxy
 # settings. Provider configuration, tickets and HTTP(S)_PROXY are injected by
 # the pod at runtime.
+#
+# Versions are bumped by Renovate (the "# renovate:" comments), the checksums
+# next to them by hack/update-checksums.sh.
 
-# Multi-arch manifest list digest of ubi9/ubi-minimal (amd64, arm64, ...).
-ARG UBI_MINIMAL=registry.access.redhat.com/ubi9/ubi-minimal@sha256:08d4c70f1baf6537a0728656cf7942d561e74a35916509d205b6519861266352
+ARG UBI_MINIMAL=registry.access.redhat.com/ubi9/ubi-minimal:9.9@sha256:08d4c70f1baf6537a0728656cf7942d561e74a35916509d205b6519861266352
+
+# renovate: datasource=github-releases depName=anomalyco/opencode
+ARG OPENCODE_VERSION=1.19.6
+# renovate: datasource=golang-version depName=go
+ARG GO_VERSION=1.27.4
 
 # ---------------------------------------------------------------------------
-# fetch: download pinned release artifacts for the target arch, verify sha256
+# fetch-base: download pinned release artifacts for the target arch, verify
+# sha256. Runs on the build platform: it only downloads and unpacks.
 # ---------------------------------------------------------------------------
-FROM ${UBI_MINIMAL} AS fetch
+FROM --platform=${BUILDPLATFORM} ${UBI_MINIMAL} AS fetch-base
 
 ARG TARGETARCH
+# "record" skips verification, see the fetch script.
+ARG CHECKSUMS=verify
 
-ARG OPENCODE_VERSION=1.19.6
+ARG OPENCODE_VERSION
 # amd64 uses the "baseline" build: runs on any x86-64 CPU (no AVX2 needed).
 ARG OPENCODE_SHA256_AMD64=8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3
 ARG OPENCODE_SHA256_ARM64=5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac
 
+# renovate: datasource=github-releases depName=BurntSushi/ripgrep
 ARG RIPGREP_VERSION=15.1.0
 # amd64: x86_64-unknown-linux-musl, arm64: aarch64-unknown-linux-gnu
 ARG RIPGREP_SHA256_AMD64=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
 ARG RIPGREP_SHA256_ARM64=2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e
 
+# renovate: datasource=github-releases depName=cli/cli
 ARG GH_VERSION=2.105.0
 ARG GH_SHA256_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
 ARG GH_SHA256_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
 
+# renovate: datasource=github-releases depName=sharkdp/fd
 ARG FD_VERSION=10.5.2
 ARG FD_SHA256_AMD64=7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694
 ARG FD_SHA256_ARM64=63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a
 
+# renovate: datasource=github-releases depName=mikefarah/yq
 ARG YQ_VERSION=4.54.3
 ARG YQ_SHA256_AMD64=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
 ARG YQ_SHA256_ARM64=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
 
+# renovate: datasource=github-releases depName=astral-sh/uv
 ARG UV_VERSION=0.13.9
 ARG UV_SHA256_AMD64=58ccf5f1792b8a5a88d01bc910ea131a8b3db4a319a17ad5fad75e0845a3e271
 ARG UV_SHA256_ARM64=37fbb7c5bc66cf99c12aa881949d216181e201dec449772c4329e56487d61179
 
+# renovate: datasource=github-releases depName=jdx/mise
 ARG MISE_VERSION=2026.11.12
 ARG MISE_SHA256_AMD64=0c4c697240b178ac8bf4f5e25824fc25d04a47a700f79721cfd1b1fd83c1c905
 ARG MISE_SHA256_ARM64=aab2e24388543a9bd7d804585d0f129708afe68a3c6bc1020c0c90d3214c6eac
 
+# renovate: datasource=node-version depName=node
 ARG NODE_VERSION=22.23.5
 ARG NODE_SHA256_AMD64=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
 ARG NODE_SHA256_ARM64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09
@@ -61,31 +78,38 @@ ARG NODE_SHA256_ARM64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313
 # Linters for CI files, shell and Containerfiles, and helm for charts. Cluster
 # clients (kubectl, oc) are left out on purpose: their version must match the
 # cluster, so a repository pins them in its mise config instead.
+# renovate: datasource=github-releases depName=rhysd/actionlint
 ARG ACTIONLINT_VERSION=1.7.12
 ARG ACTIONLINT_SHA256_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
 ARG ACTIONLINT_SHA256_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
 
+# renovate: datasource=github-releases depName=koalaman/shellcheck
 ARG SHELLCHECK_VERSION=0.11.0
 ARG SHELLCHECK_SHA256_AMD64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
 ARG SHELLCHECK_SHA256_ARM64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
 
+# renovate: datasource=github-releases depName=hadolint/hadolint
 ARG HADOLINT_VERSION=2.15.1
 ARG HADOLINT_SHA256_AMD64=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
 ARG HADOLINT_SHA256_ARM64=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d
 
+# renovate: datasource=github-releases depName=helm/helm
 ARG HELM_VERSION=4.3.2
 ARG HELM_SHA256_AMD64=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
 ARG HELM_SHA256_ARM64=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
 
+# renovate: datasource=github-releases depName=mvdan/sh
 ARG SHFMT_VERSION=3.14.1
 ARG SHFMT_SHA256_AMD64=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
 ARG SHFMT_SHA256_ARM64=5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489
 
 # CLIs of the other forges: glab (GitLab), tea (Gitea and Forgejo).
+# renovate: datasource=gitlab-releases depName=gitlab-org/cli
 ARG GLAB_VERSION=1.130.0
 ARG GLAB_SHA256_AMD64=ce06313b2075af25180cd195ab3496d42bc5857c85a1c12ba996838dfe9d822c
 ARG GLAB_SHA256_ARM64=062d53acb0f2cbcc79a014600df1aa0fb440bb3a08a5d4900d3b49b553b22767
 
+# renovate: datasource=gitea-releases depName=gitea/tea
 ARG TEA_VERSION=0.16.0
 ARG TEA_SHA256_AMD64=9c142c8a0b31485eea2387031c1c404f12b7141075eb4ffbd7ced49441590636
 ARG TEA_SHA256_ARM64=0e14a036322eeb1fc55e266acafeb8490e523ed99f9232034ae74861e2339879
@@ -93,64 +117,126 @@ ARG TEA_SHA256_ARM64=0e14a036322eeb1fc55e266acafeb8490e523ed99f9232034ae74861e23
 RUN microdnf install -y --nodocs tar gzip xz \
  && microdnf clean all
 
-# fetch <url> <sha256> <file>: download and verify, fail on mismatch.
-# The single quotes are intended: $1..$3 belong to the generated script.
-# hadolint ignore=SC2016
-RUN printf '%s\n' '#!/bin/sh' 'set -eu' \
-      'curl -fsSL --retry 3 -o "$3" "$1"' \
-      'echo "$2  $3" | sha256sum -c -' > /usr/local/bin/fetch \
- && chmod 0755 /usr/local/bin/fetch
+COPY --chmod=0755 fetch /usr/local/bin/fetch
 
 RUN set -eu; \
     case "${TARGETARCH}" in \
-      amd64) a=AMD64; oc=linux-x64-baseline; rust=x86_64-unknown-linux; rglibc=musl; go=amd64; node=x64; sc=x86_64; hl=x86_64 ;; \
-      arm64) a=ARM64; oc=linux-arm64; rust=aarch64-unknown-linux; rglibc=gnu; go=arm64; node=arm64; sc=aarch64; hl=arm64 ;; \
+      amd64) oc=linux-x64-baseline; rust=x86_64-unknown-linux; rglibc=musl; go=amd64; node=x64; sc=x86_64; hl=x86_64 ;; \
+      arm64) oc=linux-arm64; rust=aarch64-unknown-linux; rglibc=gnu; go=arm64; node=arm64; sc=aarch64; hl=arm64 ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    sha() { eval "echo \${$1_SHA256_${a}}"; }; \
     mkdir -p /out/bin /out/node /tmp/x; cd /tmp/x; \
-    fetch "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-${oc}.tar.gz" "$(sha OPENCODE)" opencode.tgz; \
+    fetch "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-${oc}.tar.gz" OPENCODE opencode.tgz; \
     tar -xzf opencode.tgz -C /out/bin opencode; \
     rg="ripgrep-${RIPGREP_VERSION}-${rust}-${rglibc}"; \
-    fetch "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${rg}.tar.gz" "$(sha RIPGREP)" rg.tgz; \
+    fetch "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${rg}.tar.gz" RIPGREP rg.tgz; \
     tar -xzf rg.tgz; cp "${rg}/rg" /out/bin/; \
-    fetch "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${go}.tar.gz" "$(sha GH)" gh.tgz; \
+    fetch "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${go}.tar.gz" GH gh.tgz; \
     tar -xzf gh.tgz; cp "gh_${GH_VERSION}_linux_${go}/bin/gh" /out/bin/; \
     fd="fd-v${FD_VERSION}-${rust}-musl"; \
-    fetch "https://github.com/sharkdp/fd/releases/download/v${FD_VERSION}/${fd}.tar.gz" "$(sha FD)" fd.tgz; \
+    fetch "https://github.com/sharkdp/fd/releases/download/v${FD_VERSION}/${fd}.tar.gz" FD fd.tgz; \
     tar -xzf fd.tgz; cp "${fd}/fd" /out/bin/; \
-    fetch "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${go}" "$(sha YQ)" /out/bin/yq; \
+    fetch "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${go}" YQ /out/bin/yq; \
     uv="uv-${rust}-musl"; \
-    fetch "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${uv}.tar.gz" "$(sha UV)" uv.tgz; \
+    fetch "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${uv}.tar.gz" UV uv.tgz; \
     tar -xzf uv.tgz; cp "${uv}/uv" "${uv}/uvx" /out/bin/; \
-    fetch "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}-musl" "$(sha MISE)" /out/bin/mise; \
-    fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" "$(sha NODE)" node.txz; \
+    fetch "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}-musl" MISE /out/bin/mise; \
+    fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" NODE node.txz; \
     tar -xJf node.txz -C /out/node --strip-components=1 --no-same-owner; \
-    fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${go}.tar.gz" "$(sha ACTIONLINT)" actionlint.tgz; \
+    fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${go}.tar.gz" ACTIONLINT actionlint.tgz; \
     tar -xzf actionlint.tgz -C /out/bin actionlint; \
-    fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${sc}.tar.xz" "$(sha SHELLCHECK)" shellcheck.txz; \
+    fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${sc}.tar.xz" SHELLCHECK shellcheck.txz; \
     tar -xJf shellcheck.txz; cp "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /out/bin/; \
-    fetch "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${hl}" "$(sha HADOLINT)" /out/bin/hadolint; \
-    fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${go}.tar.gz" "$(sha HELM)" helm.tgz; \
+    fetch "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${hl}" HADOLINT /out/bin/hadolint; \
+    fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${go}.tar.gz" HELM helm.tgz; \
     tar -xzf helm.tgz; cp "linux-${go}/helm" /out/bin/; \
-    fetch "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${go}" "$(sha SHFMT)" /out/bin/shfmt; \
-    fetch "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${go}.tar.gz" "$(sha GLAB)" glab.tgz; \
+    fetch "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${go}" SHFMT /out/bin/shfmt; \
+    fetch "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${go}.tar.gz" GLAB glab.tgz; \
     tar -xzf glab.tgz bin/glab; cp bin/glab /out/bin/; \
-    fetch "https://dl.gitea.com/tea/${TEA_VERSION}/tea-${TEA_VERSION}-linux-${go}" "$(sha TEA)" /out/bin/tea; \
+    fetch "https://dl.gitea.com/tea/${TEA_VERSION}/tea-${TEA_VERSION}-linux-${go}" TEA /out/bin/tea; \
     rm -rf /out/node/include /out/node/share/doc /out/node/CHANGELOG.md /out/node/README.md /out/node/LICENSE; \
     chmod 0755 /out/bin/*; \
     cd /; rm -rf /tmp/x
+
+# ---------------------------------------------------------------------------
+# fetch-go: Go and golangci-lint for the target arch, Go for the build arch
+# ---------------------------------------------------------------------------
+FROM --platform=${BUILDPLATFORM} ${UBI_MINIMAL} AS fetch-go
+
+ARG TARGETARCH
+ARG BUILDARCH
+ARG CHECKSUMS=verify
+
+ARG GO_VERSION
+ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+
+# renovate: datasource=github-releases depName=golangci/golangci-lint
+ARG GOLANGCI_LINT_VERSION=2.15.0
+ARG GOLANGCI_LINT_SHA256_AMD64=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+ARG GOLANGCI_LINT_SHA256_ARM64=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+
+RUN microdnf install -y --nodocs tar gzip \
+ && microdnf clean all
+
+COPY --chmod=0755 fetch /usr/local/bin/fetch
+
+RUN set -eu; \
+    get() { \
+      mkdir -p "/out/$1"; \
+      fetch "https://go.dev/dl/go${GO_VERSION}.linux-$1.tar.gz" GO /tmp/go.tgz "$1"; \
+      tar -xzf /tmp/go.tgz -C "/out/$1"; rm -f /tmp/go.tgz; \
+      l="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-$1"; \
+      fetch "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${l}.tar.gz" GOLANGCI_LINT /tmp/lint.tgz "$1"; \
+      tar -xzf /tmp/lint.tgz -C /tmp; cp "/tmp/${l}/golangci-lint" "/out/$1/golangci-lint"; \
+      rm -rf /tmp/lint.tgz "/tmp/${l}"; \
+    }; \
+    get "${TARGETARCH}"; \
+    if [ "${BUILDARCH}" != "${TARGETARCH}" ]; then get "${BUILDARCH}"; fi
+
+# ---------------------------------------------------------------------------
+# gopls: cross-compiled natively on the build platform. Module contents are
+# verified against go.sum / sum.golang.org by the go command.
+# ---------------------------------------------------------------------------
+FROM --platform=${BUILDPLATFORM} ${UBI_MINIMAL} AS gopls
+
+ARG TARGETARCH
+ARG BUILDARCH
+# renovate: datasource=go depName=golang.org/x/tools/gopls
+ARG GOPLS_VERSION=0.24.0
+# Needs vuln.go.dev at runtime (egress allowlist).
+# renovate: datasource=go depName=golang.org/x/vuln
+ARG GOVULNCHECK_VERSION=1.10.0
+
+COPY --from=fetch-go /out/ /opt/
+RUN set -eu; \
+    export PATH="/opt/${BUILDARCH}/go/bin:${PATH}" GOPATH=/tmp/gopath GOCACHE=/tmp/gocache \
+           GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" GOFLAGS=-trimpath; \
+    go install -ldflags="-s -w" "golang.org/x/tools/gopls@v${GOPLS_VERSION}"; \
+    go install -ldflags="-s -w" "golang.org/x/vuln/cmd/govulncheck@v${GOVULNCHECK_VERSION}"; \
+    mkdir -p /out; \
+    d=/tmp/gopath/bin; [ -d "$d/linux_${TARGETARCH}" ] && d="$d/linux_${TARGETARCH}"; \
+    cp "$d/gopls" "$d/govulncheck" /out/
+
+# ---------------------------------------------------------------------------
+# checksums: sha256 of everything the fetch stages downloaded, for
+# hack/update-checksums.sh (build with CHECKSUMS=record)
+# ---------------------------------------------------------------------------
+FROM scratch AS checksums
+
+COPY --from=fetch-base /out/checksums /base
+COPY --from=fetch-go /out/checksums /go
 
 # ---------------------------------------------------------------------------
 # opencode: minimal OpenCode runtime (contract shared by all variants)
 # ---------------------------------------------------------------------------
 FROM ${UBI_MINIMAL} AS opencode
 
-ARG OPENCODE_VERSION=1.19.6
+ARG OPENCODE_VERSION
 
 LABEL org.opencontainers.image.title="sandbox-opencode" \
       org.opencontainers.image.description="OpenCode server sandbox image for agentable coding sessions" \
-      org.opencontainers.image.source="https://github.com/slauger/agentable-sandbox-images" \
+      org.opencontainers.image.source="https://github.com/lnxlabs/agentable-sandbox-images" \
       org.opencontainers.image.authors="Simon Lauger <simon@lauger.de>" \
       de.lnxlabs.agentable.opencode.version="${OPENCODE_VERSION}"
 
@@ -172,7 +258,7 @@ RUN useradd --uid 1000 --gid 0 --home-dir /home/opencode --create-home \
 
 # ripgrep must be on PATH, otherwise OpenCode downloads it from GitHub at
 # runtime into $XDG_CACHE_HOME/opencode/bin.
-COPY --from=fetch /out/bin/opencode /out/bin/rg /usr/local/bin/
+COPY --from=fetch-base /out/bin/opencode /out/bin/rg /usr/local/bin/
 COPY --chmod=0755 entrypoint.sh http-connect /usr/local/bin/
 
 # All mutable state lives below /home/opencode, /tmp and /workspace so the
@@ -204,6 +290,7 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # ---------------------------------------------------------------------------
 FROM opencode AS base
 
+# renovate: datasource=npm depName=pnpm
 ARG PNPM_VERSION=12.21.0
 # sha512 of pnpm-${PNPM_VERSION}.tgz (npm registry "integrity", hex encoded);
 # corepack verifies it.
@@ -224,10 +311,10 @@ RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
       ln -s "/usr/bin/${t}" "/usr/local/bin/${b}"; \
     done
 
-COPY --from=fetch /out/bin/gh /out/bin/fd /out/bin/yq /out/bin/uv /out/bin/uvx /out/bin/mise \
+COPY --from=fetch-base /out/bin/gh /out/bin/fd /out/bin/yq /out/bin/uv /out/bin/uvx /out/bin/mise \
      /out/bin/actionlint /out/bin/shellcheck /out/bin/hadolint /out/bin/helm /out/bin/shfmt \
      /out/bin/glab /out/bin/tea /usr/local/bin/
-COPY --from=fetch /out/node/ /usr/local/
+COPY --from=fetch-base /out/node/ /usr/local/
 
 # pnpm through corepack, prepared at build time into a non-HOME location so
 # it works offline and with an empty HOME. /opt/corepack is read-only at
@@ -279,3 +366,30 @@ ENV PATH=/workspace/.mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
     GH_PROMPT_DISABLED=1
 
 USER 1000:0
+
+# ---------------------------------------------------------------------------
+# go: base + Go toolchain, golangci-lint, gopls, govulncheck
+# ---------------------------------------------------------------------------
+FROM base AS go
+
+ARG TARGETARCH
+ARG GO_VERSION
+
+LABEL org.opencontainers.image.title="sandbox-go" \
+      org.opencontainers.image.description="agentable sandbox: sandbox-base plus Go, golangci-lint, gopls, govulncheck" \
+      de.lnxlabs.agentable.go.version="${GO_VERSION}"
+
+COPY --from=fetch-go /out/${TARGETARCH}/go /usr/local/go
+COPY --from=fetch-go /out/${TARGETARCH}/golangci-lint /usr/local/bin/golangci-lint
+COPY --from=gopls /out/gopls /out/govulncheck /usr/local/bin/
+
+# Go state on the workspace volume. GOTOOLCHAIN stays "auto": a go.mod that
+# requires a newer Go downloads that toolchain via GOPROXY into GOMODCACHE.
+# Go binaries installed with "go install" land in /workspace/.go/bin, after
+# the system paths.
+ENV PATH=/workspace/.mise/shims:/usr/local/sbin:/usr/local/bin:/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/.go/bin \
+    GOPATH=/workspace/.go \
+    GOMODCACHE=/workspace/.go/pkg/mod \
+    GOCACHE=/workspace/.cache/go-build \
+    GOLANGCI_LINT_CACHE=/workspace/.cache/golangci-lint \
+    GOFLAGS=-modcacherw
