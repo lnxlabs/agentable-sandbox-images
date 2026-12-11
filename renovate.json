@@ -1,0 +1,151 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "platformAutomerge": false,
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "gitIgnoredAuthors": [
+    "41898282+github-actions[bot]@users.noreply.github.com"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Containerfile$/"
+      ],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\nARG \\w+=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v?(?<version>.*)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "groupName": "Container base images",
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "Every pinned tool of the images in one pull request, so one build covers them. New releases wait three days: their checksums are recorded on first use (hack/update-checksums.sh)",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "groupName": "Sandbox tools",
+      "semanticCommitType": "fix",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "After the tools group, otherwise that one wins. Language toolchains change what the repositories in a sandbox build with",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "go",
+        "node",
+        "pnpm",
+        "golangci/golangci-lint",
+        "golang.org/x/tools/gopls",
+        "golang.org/x/vuln"
+      ],
+      "groupName": "Language toolchains"
+    },
+    {
+      "description": "The console talks to the OpenCode server API of this exact version (docs/opencode-api.md)",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "anomalyco/opencode"
+      ],
+      "groupName": "OpenCode",
+      "semanticCommitType": "feat"
+    },
+    {
+      "description": "The images ship the Node.js 22 LTS line",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "allowedVersions": "<23.0.0"
+    },
+    {
+      "description": "Automerge tool minor/patch updates once CI is green (majors stay manual)",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Language toolchains: only patch updates are merged automatically",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "go",
+        "node",
+        "pnpm",
+        "golangci/golangci-lint",
+        "golang.org/x/tools/gopls",
+        "golang.org/x/vuln"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "OpenCode updates are always reviewed",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "anomalyco/opencode"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Automerge container base image updates",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Automerge GitHub Actions minor/patch (majors stay manual)",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+#!/bin/sh
+# fetch <url> <NAME> <file> [arch]: download a release artifact and verify it
+# against the build argument <NAME>_SHA256_<ARCH> (arch defaults to
+# TARGETARCH). Every checksum is also written to /out/checksums.
+#
+# With CHECKSUMS=record nothing is verified; hack/update-checksums.sh uses
+# that to refresh the pinned values after a version bump.
+set -eu
+
+url=$1 name=$2 file=$3
+arch=$(echo "${4:-${TARGETARCH}}" | tr '[:lower:]' '[:upper:]')
+var="${name}_SHA256_${arch}"
+
+curl -fsSL --retry 3 -o "${file}" "${url}"
+sum=$(sha256sum "${file}" | cut -d' ' -f1)
+mkdir -p /out
+echo "${var}=${sum}" >> /out/checksums
+
+if [ "${CHECKSUMS:-verify}" = record ]; then
+  exit 0
+fi
+
+want=
+eval "want=\${${var}:-}"
+if [ "${sum}" != "${want}" ]; then
+  echo "fetch: checksum mismatch for ${url}" >&2
+  echo "fetch:   got  ${sum}" >&2
+  echo "fetch:   want ${want:-<${var} not set>}" >&2
+  exit 1
+fi
